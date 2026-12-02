@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { address, compile, drawing, id, resolve, target } from "../drawings/catalog.ts";
+import { address, compile, digest, drawing, id, identity, resolve, selection, target } from "../drawings/catalog.ts";
 import type { EditionInput, Target } from "../drawings/catalog.ts";
 import { activeDrawings, clashes } from "../review/assessment.ts";
 import type { ReviewState } from "../review/assessment.ts";
@@ -24,11 +24,11 @@ export class StaleGeneration extends Error {
 
 function seedWorkspace(seed: Seed): Workspace {
   const catalog = seed.drawings.map(compile);
-  if (new Set(catalog.map(item => `${item.sheet}/${item.edition}`)).size !== catalog.length) {
+  if (new Set(catalog.map(identity)).size !== catalog.length) {
     throw new Error("Duplicate edition in initial catalog");
   }
   const reviews = seed.accepted.map((ref, index) => {
-    const found = resolve(catalog, ref);
+    const found = resolve(catalog, target(ref));
     if (!found) throw new Error("Seed approval references an unknown component");
     return {
       serial: index + 1,
@@ -38,14 +38,67 @@ function seedWorkspace(seed: Seed): Workspace {
       note: "Approved in the opening coordination round."
     };
   });
-  const workspace = { catalog, active: seed.active, reviews, resolutions: [], packages: [], generation: reviews.length };
+  const active: Record<string, string> = {};
+  for (const [sheet, edition] of Object.entries(seed.active)) {
+    const found = drawing(catalog, sheet, edition);
+    if (!found) throw new Error(`Unknown active drawing ${sheet}/${edition}`);
+    if (Object.keys(active).some(existing => existing.split("/")[0] === found.sheet)) {
+      throw new Error(`Sheet ${found.sheet} cannot publish two design options`);
+    }
+    active[selection(found)] = edition;
+  }
+  const workspace = { catalog, active, reviews, resolutions: [], packages: [], generation: reviews.length };
   activeDrawings(workspace);
   return workspace;
 }
 
+function legacyTarget(value: unknown): Target {
+  const legacy = value as Partial<Target> | undefined;
+  return { ...target(legacy), option: "A" };
+}
+
+function legacyClash(ends: Target[]): string {
+  return digest(ends.map(end => `${end.sheet}/${end.edition}/${end.component}`).sort());
+}
+
+function upgradeWorkspace(state: Workspace): Workspace {
+  if (state.catalog.every(item => typeof item.option === "string")) return state;
+  const legacy = state.catalog.map(item => ({ ...item, option: "A" }));
+  const active = Object.fromEntries(Object.entries(state.active).map(([sheet, edition]) => [`${sheet}/A`, edition]));
+  const migrated = {
+    ...state,
+    catalog: legacy,
+    active,
+    reviews: state.reviews.map(review => ({ ...review, target: legacyTarget(review.target) })),
+    packages: state.packages.map(pkg => ({
+      ...pkg,
+      sheets: pkg.sheets.map(label => {
+        const [sheet, edition] = label.split("/");
+        return `${sheet}/A/${edition}`;
+      }),
+      drawings: pkg.drawings.map(item => ({ ...item, option: "A" })),
+      components: pkg.components.map(component => ({
+        ...component,
+        target: legacyTarget(component.target),
+        references: component.references.map(legacyTarget),
+        review: component.review && { ...component.review, target: legacyTarget(component.review.target) }
+      }))
+    }))
+  };
+  const remapped = clashes(activeDrawings(migrated)).map(clash =>
+    [legacyClash(clash.ends), clash.id] as const);
+  return {
+    ...migrated,
+    resolutions: state.resolutions.map(resolution => {
+      const renamed = remapped.find(([before]) => before === resolution.clash)?.[1];
+      return renamed ? { ...resolution, clash: renamed } : resolution;
+    })
+  };
+}
+
 function readWorkspace(file: string): Workspace | undefined {
   try {
-    return JSON.parse(readFileSync(file, "utf8")) as Workspace;
+    return upgradeWorkspace(JSON.parse(readFileSync(file, "utf8")) as Workspace);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -93,21 +146,25 @@ export class Store {
     switch (command) {
       case "import": {
         const next = compile(body.drawing as EditionInput);
-        if (drawing(state.catalog, next.sheet, next.edition)) throw new Error("Edition already exists");
+        if (drawing(state.catalog, next.sheet, next.edition, next.option)) throw new Error("Edition already exists");
         state.catalog.push(next);
         break;
       }
       case "select": {
         const sheet = id(body.sheet);
+        const option = id(body.option ?? "A");
         const edition = id(body.edition);
-        if (!drawing(state.catalog, sheet, edition)) throw new Error("Unknown drawing edition");
-        state.active[sheet] = edition;
+        if (!drawing(state.catalog, sheet, edition, option)) throw new Error("Unknown drawing edition");
+        for (const existing of Object.keys(state.active)) {
+          if (existing.split("/")[0] === sheet) delete state.active[existing];
+        }
+        state.active[selection({ sheet, option })] = edition;
         break;
       }
       case "review": {
         const ref = target(body.target);
         const found = resolve(state.catalog, ref);
-        if (!found || state.active[ref.sheet] !== ref.edition || found.part.fingerprint !== body.fingerprint) {
+        if (!found || state.active[selection(ref)] !== ref.edition || found.part.fingerprint !== body.fingerprint) {
           throw new Error("Review target does not match the selected drawing");
         }
         const decision = body.decision;

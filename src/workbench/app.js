@@ -1,5 +1,6 @@
 const el = id => document.getElementById(id);
-const address = ({ sheet, edition, component }) => `${sheet}/${edition}/${component}`;
+const address = ({ sheet, option, edition, component }) => `${sheet}/${option}/${edition}/${component}`;
+const selection = ({ sheet, option }) => `${sheet}/${option}`;
 const svgNS = "http://www.w3.org/2000/svg";
 
 let workspace;
@@ -42,9 +43,11 @@ async function request(path, body) {
 
 function updateButtons() {
   el("sheet").disabled = busy || !workspace;
+  el("option").disabled = busy || !workspace;
   el("edition").disabled = busy || !workspace;
-  const displayed = current && current.sheet === el("sheet").value && current.edition === el("edition").value;
-  const active = displayed && workspace?.active[current.sheet] === current.edition;
+  const displayed = current && current.sheet === el("sheet").value && current.option === el("option").value &&
+    current.edition === el("edition").value;
+  const active = displayed && workspace?.active[selection(current)] === current.edition;
   el("reload").disabled = busy;
   el("import-file").disabled = busy || !workspace;
   el("activate").disabled = busy || !displayed || active;
@@ -129,14 +132,14 @@ function renderComponent() {
   if (!current || !selected) {
     detail.textContent = "Select a component on the plan.";
   } else {
-    const { sheet, edition } = current;
-    const ref = { sheet, edition, component: selected.id };
+    const { sheet, option, edition } = current;
+    const ref = { sheet, option, edition, component: selected.id };
     const row = candidate?.rows.find(item => address(item.target) === address(ref));
     detail.append(node("strong", selected.label), node("p", `${address(ref)} · ${selected.layer}`));
     const basis = row?.review;
     detail.append(node("p", basis
       ? `${basis.decision} · source ${address(basis.target)} #${basis.serial} · ${basis.note}`
-      : workspace.active[sheet] === edition ? "Awaiting review" : "Edition outside the release candidate"));
+      : workspace.active[selection(current)] === edition ? "Awaiting review" : "Edition outside the release candidate"));
     for (const link of selected.refs) detail.append(node("p", `Reference ${address(link)}`));
     const fingerprint = node("small", `Geometry ${selected.fingerprint}`);
     fingerprint.className = "muted";
@@ -168,11 +171,12 @@ function renderLayers() {
 
 async function loadDrawing(restoreComponent, token = ++loadToken) {
   hitToken++;
-  const query = new URLSearchParams({ sheet: el("sheet").value, edition: el("edition").value });
+  const query = new URLSearchParams({ sheet: el("sheet").value, option: el("option").value, edition: el("edition").value });
   const result = await request(`/api/drawing?${query}`);
   if (token !== loadToken) return;
   hitToken++;
-  const changed = !current || current.sheet !== result.drawing.sheet || current.edition !== result.drawing.edition;
+  const changed = !current || current.sheet !== result.drawing.sheet || current.option !== result.drawing.option ||
+    current.edition !== result.drawing.edition;
   if (changed) {
     hidden = new Set();
     el("review").elements.note.value = "";
@@ -184,15 +188,25 @@ async function loadDrawing(restoreComponent, token = ++loadToken) {
   renderComponent();
 }
 
-function renderEditions(preferred) {
+function renderOptions(preferred) {
   const entries = workspace.catalog.filter(drawing => drawing.sheet === el("sheet").value);
+  el("option").replaceChildren(...[...new Set(entries.map(drawing => drawing.option))]
+    .map(option => new Option(`Option ${option}`, option)));
+  el("option").value = preferred && entries.some(entry => entry.option === preferred)
+    ? preferred : entries[0]?.option ?? "";
+}
+
+function renderEditions(preferred) {
+  const entries = workspace.catalog.filter(drawing =>
+    drawing.sheet === el("sheet").value && drawing.option === el("option").value);
   el("edition").replaceChildren(...entries.map(drawing => new Option(drawing.edition, drawing.edition)));
+  const selectedEdition = workspace.active[`${el("sheet").value}/${el("option").value}`];
   el("edition").value = preferred && entries.some(entry => entry.edition === preferred)
-    ? preferred : workspace.active[el("sheet").value] ?? entries.at(-1)?.edition ?? "";
+    ? preferred : selectedEdition ?? entries.at(-1)?.edition ?? "";
 }
 
 function renderCandidate() {
-  el("candidate").textContent = candidate.selected.map(item => `${item.sheet}/${item.edition}`).join(" · ");
+  el("candidate").textContent = candidate.selected.map(d => `Option ${d.option} · ${d.sheet}/${d.edition}`).join(" · ");
   el("blockers").replaceChildren(...candidate.blockers.map(item =>
     node("li", `${blockerLabel[item.kind]} · ${item.path.join(" → ")}`)));
   const list = el("clashes");
@@ -253,6 +267,7 @@ async function refresh() {
   if (token !== loadToken) return;
   if (next.generation !== preview.generation) throw new Error("Workspace changed during reload. Reload again.");
   const sheet = el("sheet").value;
+  const option = el("option").value;
   const edition = el("edition").value;
   const part = selected?.id;
   workspace = next;
@@ -260,6 +275,7 @@ async function refresh() {
   const sheets = new Map(next.catalog.map(item => [item.sheet, `${item.sheet} · ${item.discipline}`]));
   el("sheet").replaceChildren(...[...sheets].map(([id, label]) => new Option(label, id)));
   if (sheets.has(sheet)) el("sheet").value = sheet;
+  renderOptions(option);
   renderEditions(edition);
   renderCandidate();
   renderArchive();
@@ -269,11 +285,11 @@ async function refresh() {
 el("plan").addEventListener("click", async event => {
   if (!current) return;
   const token = ++hitToken;
-  const { sheet, edition, layers } = current;
+  const { sheet, option, edition, layers } = current;
   const transform = el("plan").getScreenCTM();
   if (!transform) return;
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
-  const query = new URLSearchParams({ sheet, edition, x: point.x, y: point.y });
+  const query = new URLSearchParams({ sheet, option, edition, x: point.x, y: point.y });
   for (const layer of layers) if (!hidden.has(layer.id)) query.append("layer", layer.id);
   try {
     const result = await request(`/api/hit?${query}`);
@@ -287,7 +303,13 @@ el("plan").addEventListener("click", async event => {
 });
 
 const report = error => say(error.message, true);
-el("sheet").addEventListener("change", () => { renderEditions(); updateButtons(); void loadDrawing().catch(report); });
+el("sheet").addEventListener("change", () => {
+  renderOptions();
+  renderEditions();
+  updateButtons();
+  void loadDrawing().catch(report);
+});
+el("option").addEventListener("change", () => { renderEditions(); updateButtons(); void loadDrawing().catch(report); });
 el("edition").addEventListener("change", () => { updateButtons(); void loadDrawing().catch(report); });
 el("overlay").addEventListener("change", renderPlan);
 el("visible-component").addEventListener("change", event => {
@@ -298,15 +320,16 @@ el("visible-component").addEventListener("change", event => {
 });
 el("reload").addEventListener("click", () => { void refresh().then(() => say("Workspace reloaded.")).catch(report); });
 el("activate").addEventListener("click", () => {
-  if (current) void write("select", { sheet: current.sheet, edition: current.edition }, "Release candidate updated.");
+  if (current) void write("select", { sheet: current.sheet, option: current.option, edition: current.edition },
+    "Release candidate updated.");
 });
 el("review").addEventListener("submit", event => {
   event.preventDefault();
   if (!selected || !current) return;
-  const { sheet, edition } = current;
+  const { sheet, option, edition } = current;
   const form = new FormData(event.currentTarget);
   void write("review", {
-    target: { sheet, edition, component: selected.id }, fingerprint: selected.fingerprint,
+    target: { sheet, option, edition, component: selected.id }, fingerprint: selected.fingerprint,
     decision: form.get("decision"), note: form.get("note")
   }, "Conclusion recorded.", () => { el("review").elements.note.value = ""; });
 });

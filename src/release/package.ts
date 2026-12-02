@@ -1,4 +1,4 @@
-import { digest, key } from "../drawings/catalog.ts";
+import { digest, identity, key } from "../drawings/catalog.ts";
 import { closure } from "../review/assessment.ts";
 import type { ReviewState } from "../review/assessment.ts";
 
@@ -31,7 +31,7 @@ export type IssuedPackage = ReturnType<typeof issue>;
 
 export function manifest(packages: IssuedPackage[]) {
   return packages.map(({ id, issuedAt, generation, drawings }) => ({
-    id, issuedAt, generation, sheets: drawings.map(drawing => `${drawing.sheet}/${drawing.edition}`)
+    id, issuedAt, generation, sheets: drawings.map(identity)
   }));
 }
 

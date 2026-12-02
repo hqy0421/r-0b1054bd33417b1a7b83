@@ -55,13 +55,15 @@ export function createApp(file: string) {
         if (pathname === "/api/workspace") {
           const { catalog, active, generation } = state;
           return json(res, 200, {
-            catalog: catalog.map(({ sheet, edition, title, discipline }) => ({ sheet, edition, title, discipline })),
+            catalog: catalog.map(({ sheet, option, edition, title, discipline }) =>
+              ({ sheet, option, edition, title, discipline })),
             active, generation, packages: manifest(state.packages)
           });
         }
         if (pathname === "/api/preview") return json(res, 200, prepare(state, state.generation));
         if (pathname === "/api/drawing" || pathname === "/api/hit") {
-          const found = drawing(state.catalog, searchParams.get("sheet") ?? "", searchParams.get("edition") ?? "");
+          const found = drawing(state.catalog, searchParams.get("sheet") ?? "",
+            searchParams.get("edition") ?? "", searchParams.get("option") ?? "A");
           if (!found) return json(res, 404, { error: "Drawing edition not found" });
           if (pathname === "/api/drawing") {
             return json(res, 200, { drawing: found, previous: previous(state.catalog, found) });

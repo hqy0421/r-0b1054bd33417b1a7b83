@@ -1,4 +1,4 @@
-import { address, digest, drawing, key, previous, resolve } from "../drawings/catalog.ts";
+import { address, digest, drawing, identity, key, previous, resolve, selection } from "../drawings/catalog.ts";
 import type { Component, Drawing, Target } from "../drawings/catalog.ts";
 import { overlaps } from "../geometry/plan.ts";
 
@@ -39,9 +39,10 @@ export function basis(state: ReviewState, sheet: Drawing, part: Component): Revi
 }
 
 export function activeDrawings(state: ReviewState): Drawing[] {
-  return Object.entries(state.active).sort(([a], [b]) => a.localeCompare(b)).map(([sheet, edition]) => {
-    const selected = drawing(state.catalog, sheet, edition);
-    if (!selected) throw new Error(`Unknown active drawing ${sheet}/${edition}`);
+  return Object.entries(state.active).sort(([a], [b]) => a.localeCompare(b)).map(([address, edition]) => {
+    const [sheet, option] = address.split("/");
+    const selected = drawing(state.catalog, sheet, edition, option);
+    if (!selected) throw new Error(`Unknown active drawing ${address}`);
     return selected;
   });
 }
@@ -90,7 +91,7 @@ export function closure(state: ReviewState) {
       issue("missing-reference", at, path);
       return;
     }
-    if (state.active[ref.sheet] !== ref.edition) {
+    if (state.active[selection(ref)] !== ref.edition) {
       issue("inactive-reference", at, path);
       return;
     }

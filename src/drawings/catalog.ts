@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { assertConvex, canonicalRing, contains, register, transform } from "../geometry/plan.ts";
 import type { Control, Matrix, Point } from "../geometry/plan.ts";
 
-export interface Target { sheet: string; edition: string; component: string }
+export const DEFAULT_OPTION = "A";
+
+export interface Target { sheet: string; option: string; edition: string; component: string }
 export interface Layer { id: string; label: string; color: string }
 export interface Part {
   id: string;
@@ -14,6 +16,7 @@ export interface Part {
 }
 export interface EditionInput {
   sheet: string;
+  option?: string;
   edition: string;
   title: string;
   discipline: string;
@@ -25,10 +28,12 @@ export interface Component extends Part {
   siteOutline: Point[];
   fingerprint: string;
 }
-export interface Drawing extends Omit<EditionInput, "parts"> {
+export interface Drawing extends Omit<EditionInput, "parts" | "option"> {
+  option: string;
   matrix: Matrix;
   parts: Component[];
 }
+export interface DesignIdentity { sheet: string; option: string; edition: string }
 
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/;
 
@@ -37,15 +42,32 @@ export function id(value: unknown): string {
   return value;
 }
 
-export function target(value: unknown): Target {
+export function target(value: unknown, fallbackOption = DEFAULT_OPTION): Target {
   if (!value || typeof value !== "object") throw new Error("Component address required");
   const input = value as Partial<Target>;
-  return { sheet: id(input.sheet), edition: id(input.edition), component: id(input.component) };
+  return {
+    sheet: id(input.sheet),
+    option: id(input.option ?? fallbackOption),
+    edition: id(input.edition),
+    component: id(input.component)
+  };
 }
 
-export const key = ({ sheet, edition, component }: Target) => `${sheet}/${edition}/${component}`;
-export const address = ({ sheet, edition }: Drawing, { id }: Component): Target =>
-  ({ sheet, edition, component: id });
+export function key({ sheet, option, edition, component }: Target): string {
+  return `${sheet}/${option}/${edition}/${component}`;
+}
+
+export function identity({ sheet, option, edition }: DesignIdentity): string {
+  return `${sheet}/${option}/${edition}`;
+}
+
+export function selection({ sheet, option }: { sheet: string; option: string }): string {
+  return `${sheet}/${option}`;
+}
+
+export const address = (drawing: Drawing, { id }: Component): Target => ({
+  sheet: drawing.sheet, option: drawing.option, edition: drawing.edition, component: id
+});
 
 export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -58,6 +80,7 @@ function point(value: unknown): asserts value is Point {
 
 export function compile(input: EditionInput): Drawing {
   id(input.sheet);
+  const option = id(input.option ?? DEFAULT_OPTION);
   id(input.edition);
   id(input.discipline);
   if (typeof input.title !== "string" || !input.title.trim()) throw new Error("Drawing title required");
@@ -81,7 +104,7 @@ export function compile(input: EditionInput): Drawing {
     partIds.add(part.id);
     part.outline.forEach(point);
     assertConvex(part.outline);
-    const refs = part.refs.map(target);
+    const refs = part.refs.map(ref => target(ref, option));
     const siteOutline = part.outline.map(p => {
       const mapped = transform(matrix, p);
       point(mapped);
@@ -91,15 +114,15 @@ export function compile(input: EditionInput): Drawing {
     const fingerprint = digest([input.discipline, part.layer, canonicalRing(siteOutline)]);
     return { ...part, refs, siteOutline, fingerprint };
   });
-  return { ...input, matrix, parts };
+  return { ...input, option, matrix, parts };
 }
 
-export function drawing(catalog: Drawing[], sheet: string, edition: string): Drawing | undefined {
-  return catalog.find(item => item.sheet === sheet && item.edition === edition);
+export function drawing(catalog: Drawing[], sheet: string, edition: string, option = DEFAULT_OPTION): Drawing | undefined {
+  return catalog.find(item => item.sheet === sheet && item.option === option && item.edition === edition);
 }
 
 export function resolve(catalog: Drawing[], ref: Target) {
-  const sheet = drawing(catalog, ref.sheet, ref.edition);
+  const sheet = drawing(catalog, ref.sheet, ref.edition, ref.option);
   const part = sheet?.parts.find(candidate => candidate.id === ref.component);
   return sheet && part ? { sheet, part } : undefined;
 }
@@ -107,7 +130,8 @@ export function resolve(catalog: Drawing[], ref: Target) {
 export function previous(catalog: Drawing[], current: Drawing): Drawing | undefined {
   const index = catalog.indexOf(current);
   if (index <= 0) return undefined;
-  return catalog.slice(0, index).findLast(item => item.sheet === current.sheet);
+  return catalog.slice(0, index).findLast(item =>
+    item.sheet === current.sheet && item.option === current.option);
 }
 
 export function hit(drawing: Drawing, sitePoint: Point, visible: ReadonlySet<string>) {
