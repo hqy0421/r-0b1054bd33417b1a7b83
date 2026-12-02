@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SheetVerdict · North Hall coordination</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div><span class="wordmark">SheetVerdict</span><h1>North Hall coordination</h1></div>
+    <button id="reload" type="button">Reload workspace</button>
+  </header>
+  <p id="status" role="status" aria-live="polite"></p>
+  <main>
+    <section class="plan-panel" aria-labelledby="plan-heading">
+      <div class="toolbar">
+        <h2 id="plan-heading">Drawing workbench</h2>
+        <label>Sheet <select id="sheet"></select></label>
+        <label>Edition <select id="edition"></select></label>
+        <button id="activate" type="button">Use for release</button>
+      </div>
+      <div class="toolbar layers">
+        <fieldset><legend>Visible layers</legend><div id="layers"></div></fieldset>
+        <label><input id="overlay" type="checkbox" checked> Previous edition</label>
+      </div>
+      <svg id="plan" viewBox="0 0 200 130" aria-label="Drawing in site coordinates">
+        <defs><pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse">
+          <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#28414f" stroke-width=".22"/>
+        </pattern></defs>
+        <rect id="grid-plane" width="200" height="130" fill="url(#grid)"/>
+        <g id="prior"></g><g id="parts"></g>
+      </svg>
+      <div class="toolbar">
+        <label>Visible component <select id="visible-component"><option value="">Choose a component</option></select></label>
+        <label>Load vector edition <input id="import-file" type="file" accept=".json,application/json"></label>
+      </div>
+      <section aria-labelledby="review-heading" class="panel detail">
+        <h2 id="review-heading">Component review</h2>
+        <div id="component">Select a component on the plan.</div>
+        <form id="review">
+          <label>Conclusion <select name="decision"><option value="accepted">Accept</option><option value="revise">Send for revision</option></select></label>
+          <label>Review note <input name="note" required maxlength="1000"></label>
+          <button id="save-review">Record conclusion</button>
+        </form>
+      </section>
+    </section>
+    <aside>
+      <section aria-labelledby="closure-heading" class="panel">
+        <h2 id="closure-heading">Release candidate</h2>
+        <p id="candidate"></p>
+        <ul id="blockers"></ul>
+        <h3>Clashes</h3>
+        <div id="clashes"></div>
+        <button id="issue" type="button">Issue review package</button>
+      </section>
+      <section aria-labelledby="release-heading" class="panel">
+        <h2 id="release-heading">Issued packages</h2>
+        <ul id="archive"></ul>
+        <div id="evidence"></div>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>
